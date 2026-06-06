@@ -1,16 +1,38 @@
-# finly
+# Finly
 
-A new Flutter project.
+Finly is an AI-powered personal finance tracker designed to help students and young adults understand where their money goes.
 
-## Getting Started
+## Features
 
-This project is a starting point for a Flutter application.
+- Expense tracking
+- Category-wise spending analysis
+- Budget management
+- AI financial insights
+- Smart spending recommendations
+- Monthly reports
 
-A few resources to get you started if this is your first Flutter project:
+## Tech Stack
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+- Flutter
+- Dart
+- Hive Database
+- Gemini/OpenAI API
+- Material Design
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Roadmap
+
+- [x] Expense tracking
+- [x] Categories
+- [x] Analytics
+- [ ] AI Chat Assistant
+- [ ] Bank Statement Parsing
+- [ ] Cloud Sync
+- [ ] Play Store Release
+
+## Screenshots
+
+Coming Soon
+
+## Author
+
+Kasaf Shaikh
