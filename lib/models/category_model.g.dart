@@ -17,11 +17,11 @@ class CategoryModelAdapter extends TypeAdapter<CategoryModel> {
       for (int i = 0; i < numOfFields; i++) reader.readByte(): reader.read(),
     };
     return CategoryModel(
-      title: fields[0] as String,
-      color: fields[1] as int,
-      emoji: fields[2] as String,
-      budget: fields[3] as double,
-      totalSpent: fields[4] as double,
+      title:      fields[0] as String,
+      color:      fields[1] as int,
+      emoji:      fields[2] as String,
+      budget:     fields[3] as double,
+      totalSpent: fields[4] as double? ?? 0.0, // null-safe: handles old data
     );
   }
 
@@ -40,4 +40,14 @@ class CategoryModelAdapter extends TypeAdapter<CategoryModel> {
       ..writeByte(4)
       ..write(obj.totalSpent);
   }
+
+  @override
+  int get hashCode => typeId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CategoryModelAdapter &&
+          runtimeType == other.runtimeType &&
+          typeId == other.typeId;
 }

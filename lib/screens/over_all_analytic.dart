@@ -22,7 +22,7 @@ class _OverallAnalyticsScreenState
   int _touchedIndex = -1;
   int _selectedTxFilter = 2; // 0=7d, 1=30d, 2=this month
   String _searchQuery = '';
-  bool _pdfLoading = false; // FIX #17: loading state for PDF
+  bool _pdfLoading = false;
  
   final TextEditingController _searchController =
       TextEditingController();
@@ -42,7 +42,6 @@ class _OverallAnalyticsScreenState
     final totalSpent =
         cats.fold(0.0, (s, c) => s + c.totalSpent);
  
-    // Assign colours deterministically based on hive color value
     return cats.map((cat) {
       final pct = totalSpent > 0
           ? (cat.totalSpent / totalSpent * 100)
@@ -101,6 +100,19 @@ class _OverallAnalyticsScreenState
     }).toList();
   }
  
+  // Fix #8: moved out of build() — no longer a closure recreated on every rebuild.
+  Map<String, dynamic>? _topCategory(
+      List<Map<String, dynamic>> categories) {
+    if (categories.isEmpty) return null;
+    Map<String, dynamic> best = categories.first;
+    for (final c in categories) {
+      if ((c['pct'] as double) > (best['pct'] as double)) {
+        best = c;
+      }
+    }
+    return best;
+  }
+ 
   String _fmtShort(DateTime d) {
     const m = [
       'Jan','Feb','Mar','Apr','May','Jun',
@@ -142,7 +154,6 @@ class _OverallAnalyticsScreenState
     }
   }
  
-  // FIX #17: loading indicator for PDF export
   Future<void> _downloadPdf(
       List<Map<String, dynamic>> txs,
       List<Map<String, dynamic>> categories) async {
@@ -188,8 +199,7 @@ class _OverallAnalyticsScreenState
                           color: PdfColors.purple100),
                       children: [
                         _pdfCell('Date', header: true),
-                        _pdfCell('Category',
-                            header: true),
+                        _pdfCell('Category', header: true),
                         _pdfCell('Amount', header: true),
                         _pdfCell('Note', header: true),
                       ],
@@ -216,17 +226,14 @@ class _OverallAnalyticsScreenState
                   children: [
                     pw.Text('TOTAL: ',
                         style: pw.TextStyle(
-                            fontWeight:
-                                pw.FontWeight.bold,
+                            fontWeight: pw.FontWeight.bold,
                             fontSize: 14)),
                     pw.Text(
                         '₹${total.toStringAsFixed(0)}',
                         style: pw.TextStyle(
-                            fontWeight:
-                                pw.FontWeight.bold,
+                            fontWeight: pw.FontWeight.bold,
                             fontSize: 14,
-                            color:
-                                PdfColors.purple800)),
+                            color: PdfColors.purple800)),
                   ],
                 ),
               ],
@@ -235,7 +242,7 @@ class _OverallAnalyticsScreenState
         ),
       );
  
-      final dir = await getTemporaryDirectory();
+      final dir  = await getTemporaryDirectory();
       final file = File(
           '${dir.path}/transactions_${DateTime.now().millisecondsSinceEpoch}.pdf');
       await file.writeAsBytes(await pdf.save());
@@ -256,8 +263,7 @@ class _OverallAnalyticsScreenState
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content:
-                Text('PDF failed: ${e.toString()}'),
+            content: Text('PDF failed: ${e.toString()}'),
             backgroundColor: Colors.red,
           ),
         );
@@ -317,21 +323,11 @@ class _OverallAnalyticsScreenState
             final double filteredTotal = filtered.fold<double>(
                 0.0, (s, t) => s + (t['amount'] as double));
  
-            Map<String, dynamic>? _topCategory() {
-              if (categories.isEmpty) return null;
-              Map<String, dynamic> best = categories.first;
-              for (final c in categories) {
-                if ((c['pct'] as double) > (best['pct'] as double)) {
-                  best = c;
-                }
-              }
-              return best;
-            }
- 
+            // Fix #8: call the state method instead of a local closure.
             final top = categories.isEmpty
                 ? null
                 : (_touchedIndex == -1
-                    ? _topCategory()
+                    ? _topCategory(categories)
                     : categories[_touchedIndex
                         .clamp(0, categories.length - 1)]);
  
@@ -372,8 +368,7 @@ class _OverallAnalyticsScreenState
                         ),
                         borderRadius: BorderRadius.only(
                           bottomLeft: Radius.circular(28),
-                          bottomRight:
-                              Radius.circular(28),
+                          bottomRight: Radius.circular(28),
                         ),
                       ),
                       child: Column(
@@ -441,8 +436,7 @@ class _OverallAnalyticsScreenState
                                           color: Colors.white,
                                           fontSize: 11,
                                           fontWeight:
-                                              FontWeight
-                                                  .w600)),
+                                              FontWeight.w600)),
                                 ),
                               ],
                             ),
@@ -558,7 +552,7 @@ class _OverallAnalyticsScreenState
  
                           // ── DONUT CHART ───────────────────────
                           if (categories.isEmpty)
-                            _EmptyAnalytics()
+                           const _EmptyAnalytics()
                           else
                             _DonutCard(
                               categories: categories,
@@ -663,8 +657,7 @@ class _OverallAnalyticsScreenState
                               onChanged: (v) => setState(
                                   () => _searchQuery = v),
                               decoration: InputDecoration(
-                                hintText:
-                                    'Search notes...',
+                                hintText: 'Search notes...',
                                 hintStyle: TextStyle(
                                     color: Colors
                                         .grey.shade400,
@@ -728,7 +721,7 @@ class _OverallAnalyticsScreenState
  
                           const SizedBox(height: 16),
  
-                          // FIX #17: download button with loading
+                          // Download button with loading state
                           SizedBox(
                             width: double.infinity,
                             child: ElevatedButton.icon(
@@ -836,7 +829,7 @@ class _OverallAnalyticsScreenState
 }
  
 // =============================================================================
-// DONUT CHART CARD (extracted for clarity)
+// DONUT CHART CARD
 // =============================================================================
 class _DonutCard extends StatelessWidget {
   final List<Map<String, dynamic>> categories;
@@ -893,8 +886,7 @@ class _DonutCard extends StatelessWidget {
                     pieTouchData: PieTouchData(
                       touchCallback: (event, response) {
                         onTouch(
-                            response?.touchedSection ==
-                                    null
+                            response?.touchedSection == null
                                 ? -1
                                 : response!.touchedSection!
                                     .touchedSectionIndex);
@@ -992,8 +984,8 @@ class _DonutCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(cat['emoji'],
-                          style:
-                              const TextStyle(fontSize: 12)),
+                          style: const TextStyle(
+                              fontSize: 12)),
                       const SizedBox(width: 5),
                       Text(
                         cat['title'],
@@ -1089,8 +1081,7 @@ class _TransactionTable extends StatelessWidget {
                     child: Column(
                       children: [
                         const Text('🔍',
-                            style:
-                                TextStyle(fontSize: 32)),
+                            style: TextStyle(fontSize: 32)),
                         const SizedBox(height: 8),
                         Text(
                           'Koi transaction nahi mila',
@@ -1209,6 +1200,8 @@ class _TransactionTable extends StatelessWidget {
 // EMPTY STATE
 // =============================================================================
 class _EmptyAnalytics extends StatelessWidget {
+  const _EmptyAnalytics();
+  
   @override
   Widget build(BuildContext context) {
     return Container(

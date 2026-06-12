@@ -18,13 +18,13 @@ class CategoryModel extends HiveObject {
   double budget;
 
   @HiveField(4)
-  double totalSpent; // 👈 THIS MUST EXIST
+  double totalSpent;
 
   CategoryModel({
     required this.title,
     required this.color,
     required this.emoji,
     required this.budget,
-    this.totalSpent = 0, // 👈 IMPORTANT (prevents crash)
+    this.totalSpent = 0,
   });
 }

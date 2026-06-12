@@ -14,7 +14,6 @@ const _border    = Color(0xFFEDE8F5);
 const _aiPurple  = Color(0xFF6C63FF);
 const _aiPurple2 = Color(0xFF9B8FFF);
 const _mint      = Color(0xFF56CFB2);
-const _lemon     = Color(0xFFEDE986);
  
 // Preset colour pool for new categories
 const _presetColors = [
@@ -24,33 +23,86 @@ const _presetColors = [
 ];
  
 // =============================================================================
+// PARSED RESULT TYPES
+// =============================================================================
+class _ParsedExpense {
+  final double amount;
+  final String hint;
+  final String? noteOverride;
+  const _ParsedExpense({
+    required this.amount,
+    required this.hint,
+    this.noteOverride,
+  });
+}
+ 
+class _ParsedCategory {
+  final String title;
+  final double budget;
+  final String emoji;
+  const _ParsedCategory({
+    required this.title,
+    required this.budget,
+    required this.emoji,
+  });
+}
+ 
+// =============================================================================
 // LOCAL PARSER
-// Handles simple inputs instantly -- no API call, no latency.
 // =============================================================================
 class _LocalParser {
  
-  // Try to parse an expense from raw text
   static _ParsedExpense? tryExpense(String text) {
     final t = text.trim().toLowerCase();
  
-    // "spent 200 on food" / "paid 150 for lunch" / "i spent 80 travel"
-    final spentOn = RegExp(
-      r'(?:i\s+)?(?:spent|spend|spending|paid|pay|bought|added?|log(?:ged)?)\s+'
-      r'(?:rs\.?|inr)?\s*(\d+(?:\.\d+)?)'
-      r'(?:\s+(?:on|for|in|to))?\s+(.+)',
+    final addTo = RegExp(
+      r'^(?:add|put|log|deposit|record)\s+'
+      r'(?:rs\.?|inr|rupees?)?\s*'
+      r'(\d+(?:\.\d+)?)'
+      r'\s+(?:to|in|into|for|under)\s+'
+      r'(.+)$',
       caseSensitive: false,
     ).firstMatch(t);
-    if (spentOn != null) {
+    if (addTo != null) {
       return _ParsedExpense(
-        amount: double.parse(spentOn.group(1)!),
-        hint:   spentOn.group(2)!.trim(),
+        amount: double.parse(addTo.group(1)!),
+        hint:   addTo.group(2)!.trim(),
+        noteOverride: 'Manual entry',
       );
     }
  
-    // "200 on food" / "150 for lunch"
+    final numTo = RegExp(
+      r'^(?:rs\.?|inr|rupees?)?\s*'
+      r'(\d+(?:\.\d+)?)'
+      r'\s+(?:to|in|into)\s+'
+      r'(.+)$',
+      caseSensitive: false,
+    ).firstMatch(t);
+    if (numTo != null) {
+      return _ParsedExpense(
+        amount: double.parse(numTo.group(1)!),
+        hint:   numTo.group(2)!.trim(),
+        noteOverride: 'Manual entry',
+      );
+    }
+ 
+    final spentOn = RegExp(
+      r'(?:i\s+)?(?:spent?|spend|spending|paid?|pay|bought|added?|log(?:ged)?)\s+'
+      r'(?:rs\.?|inr|rupees?)?\s*'
+      r'(\d+(?:\.\d+)?)'
+      r'(?:\s+(?:on|for|in|to|at))?\s+'
+      r'(.+)',
+      caseSensitive: false,
+    ).firstMatch(t);
+    if (spentOn != null) {
+      return _ParsedExpense(amount: double.parse(spentOn.group(1)!), hint: spentOn.group(2)!.trim());
+    }
+ 
     final amountOn = RegExp(
-      r'^(?:rs\.?|inr)?\s*(\d+(?:\.\d+)?)'
-      r'\s+(?:on|for|in|to)\s+(.+)$',
+      r'^(?:rs\.?|inr|rupees?)?\s*'
+      r'(\d+(?:\.\d+)?)'
+      r'\s+(?:on|for|at)\s+'
+      r'(.+)$',
       caseSensitive: false,
     ).firstMatch(t);
     if (amountOn != null) {
@@ -60,9 +112,8 @@ class _LocalParser {
       );
     }
  
-    // "chai 20" / "lunch 150"
     final wordAmount = RegExp(
-      r'^([a-z][a-z\s]*?)\s+(?:rs\.?|inr)?\s*(\d+(?:\.\d+)?)$',
+      r'^([a-z][a-z\s]*?)\s+(?:rs\.?|inr|rupees?)?\s*(\d+(?:\.\d+)?)$',
       caseSensitive: false,
     ).firstMatch(t);
     if (wordAmount != null) {
@@ -72,9 +123,8 @@ class _LocalParser {
       );
     }
  
-    // "20 chai" / "150 lunch"
     final amountWord = RegExp(
-      r'^(?:rs\.?|inr)?\s*(\d+(?:\.\d+)?)\s+([a-z].*)$',
+      r'^(?:rs\.?|inr|rupees?)?\s*(\d+(?:\.\d+)?)\s+([a-z].*)$',
       caseSensitive: false,
     ).firstMatch(t);
     if (amountWord != null) {
@@ -87,9 +137,30 @@ class _LocalParser {
     return null;
   }
  
-  // Try to parse a create-category command
+  // ---------------------------------------------------------------------------
+  // tryCategory -- handles natural chat phrases like:
+  //   "make a category called Date"
+  //   "create a new category named Gym with 2000 budget"
+  //   "add category Travel 8000"
+  //   "new category Food 🍕 5000"
+  // ---------------------------------------------------------------------------
   static _ParsedCategory? tryCategory(String text) {
     final lower = text.trim().toLowerCase();
+ 
+    // Natural language patterns first
+    final namedPattern = RegExp(
+      r'(?:make|create|add|new)\s+(?:a\s+)?(?:new\s+)?categor(?:y|ies)\s+'
+      r'(?:called|named|name[d]?|titled?)?\s*'
+      r'(.+)',
+      caseSensitive: false,
+    ).firstMatch(lower);
+ 
+    if (namedPattern != null) {
+      String rest = namedPattern.group(1)!.trim();
+      return _extractCategoryParts(rest, text);
+    }
+ 
+    // Fallback: keyword-prefixed commands
     final keywords = [
       'create', 'add category', 'new category', 'make a',
       'make category', 'add a category', 'add new',
@@ -107,10 +178,14 @@ class _LocalParser {
         RegExp(r'\bcategory\b', caseSensitive: false), '').trim();
  
     if (rest.isEmpty) return null;
+    return _extractCategoryParts(rest, text);
+  }
+ 
+  static _ParsedCategory? _extractCategoryParts(String rest, String originalText) {
+    if (rest.isEmpty) return null;
  
     double budget = 5000;
-    final budgetMatch =
-        RegExp(r'(\d+(?:\.\d+)?)').firstMatch(rest);
+    final budgetMatch = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(rest);
     if (budgetMatch != null) {
       budget = double.parse(budgetMatch.group(1)!);
       rest   = rest.replaceFirst(budgetMatch.group(0)!, '').trim();
@@ -121,27 +196,31 @@ class _LocalParser {
     for (final rune in rest.runes) {
       if (rune > 0x2000) {
         emoji = String.fromCharCode(rune);
-        rest  = rest
-            .replaceFirst(String.fromCharCode(rune), '')
-            .trim();
+        rest  = rest.replaceFirst(String.fromCharCode(rune), '').trim();
         break;
       }
     }
  
-    final title = rest.trim();
-    if (title.isEmpty) return null;
+    // Clean up filler words from the title
+    rest = rest
+        .replaceAll(RegExp(r'\b(?:with|budget|of|rs\.?|inr|rupees?)\b', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+ 
+    if (rest.isEmpty) return null;
  
     return _ParsedCategory(
-      title:  '${title[0].toUpperCase()}${title.substring(1)}',
+      title:  '${rest[0].toUpperCase()}${rest.substring(1).toLowerCase()}',
       budget: budget,
       emoji:  emoji,
     );
   }
  
-  // Match hint text to the closest existing category
   static CategoryModel? matchCategory(
       String hint, Iterable<CategoryModel> cats) {
-    final h = hint.toLowerCase();
+    if (cats.isEmpty) return null;
+    final h = hint.toLowerCase().trim();
+ 
     for (final cat in cats) {
       if (cat.title.toLowerCase() == h) return cat;
     }
@@ -155,10 +234,8 @@ class _LocalParser {
     CategoryModel? best;
     int bestScore = 0;
     for (final cat in cats) {
-      final cWords =
-          cat.title.toLowerCase().split(RegExp(r'\s+'));
-      final score =
-          hWords.where((w) => cWords.contains(w)).length;
+      final cWords = cat.title.toLowerCase().split(RegExp(r'\s+'));
+      final score  = hWords.where((w) => cWords.contains(w)).length;
       if (score > bestScore) {
         bestScore = score;
         best      = cat;
@@ -166,23 +243,6 @@ class _LocalParser {
     }
     return bestScore > 0 ? best : null;
   }
-}
- 
-class _ParsedExpense {
-  final double amount;
-  final String hint;
-  const _ParsedExpense({required this.amount, required this.hint});
-}
- 
-class _ParsedCategory {
-  final String title;
-  final double budget;
-  final String emoji;
-  const _ParsedCategory({
-    required this.title,
-    required this.budget,
-    required this.emoji,
-  });
 }
  
 // =============================================================================
@@ -201,25 +261,26 @@ class _AIChatScreenState extends State<AIChatScreen> {
  
   final List<_ChatMsg> _messages = [
     _ChatMsg(
-      // NOTE: emoji literals replaced with \u{} escapes to avoid encoding issues
-      text: '\u{1F44B} Hi! I\'m your Finly AI assistant.\n\n'
-          'Just tell me what you spent:\n'
-          '  chai 20\n'
+      text: '👋 Hi! I\'m your Finly AI assistant.\n\n'
+          'To log an expense:\n'
+          '  add 200 to Food\n'
           '  spent 500 on travel\n'
-          '  create Gym category 2000\n'
-          '  how much have I spent?\n\n'
-          'I\'ll take care of the rest instantly \u{26A1}',
+          '  chai 30\n\n'
+          'To create a category:\n'
+          '  make a category called Date\n'
+          '  create Gym category with 2000 budget\n\n'
+          'I save everything instantly ⚡',
       isAI: true,
     ),
   ];
  
+  double? _pendingAmount;
+  String? _pendingNote;
+ 
   final List<Map<String, dynamic>> _apiHistory = [];
   bool _loading = false;
  
-  // --- Replace with your Anthropic API key ----------------------------------
-  // In production move this to a backend -- never ship the key in an APK.
   static const _kApiKey = 'YOUR_ANTHROPIC_API_KEY';
-  // --------------------------------------------------------------------------
  
   @override
   void dispose() {
@@ -233,14 +294,15 @@ class _AIChatScreenState extends State<AIChatScreen> {
     {
       'name': 'add_expense',
       'description':
-          'Log a new expense to an existing category and increment its '
-          'totalSpent. Call this whenever the user says they spent money.',
+          'Log a new expense to an existing category. '
+          'Sets isManual=true so it shows as a manual entry. '
+          'Call this whenever the user says they spent money.',
       'input_schema': {
         'type': 'object',
         'properties': {
           'category': {
             'type': 'string',
-            'description': 'Exact category title (case-insensitive).',
+            'description': 'Category title (case-insensitive match).',
           },
           'amount': {
             'type': 'number',
@@ -256,14 +318,16 @@ class _AIChatScreenState extends State<AIChatScreen> {
     },
     {
       'name': 'create_category',
-      'description': 'Create a brand-new spending category.',
+      'description':
+          'Create a brand-new spending category. '
+          'Call this whenever the user asks to make/create/add a new category.',
       'input_schema': {
         'type': 'object',
         'properties': {
-          'title':     {'type': 'string'},
-          'budget':    {'type': 'number'},
-          'emoji':     {'type': 'string'},
-          'color_hex': {'type': 'string'},
+          'title':     {'type': 'string', 'description': 'Category name, e.g. "Date" or "Gym"'},
+          'budget':    {'type': 'number', 'description': 'Monthly budget in rupees. Default 5000 if not specified.'},
+          'emoji':     {'type': 'string', 'description': 'A single emoji that suits the category.'},
+          'color_hex': {'type': 'string', 'description': 'Hex color code, e.g. #EC4899'},
         },
         'required': ['title', 'budget', 'emoji', 'color_hex'],
       },
@@ -271,8 +335,8 @@ class _AIChatScreenState extends State<AIChatScreen> {
     {
       'name': 'get_spending_summary',
       'description':
-          'Fetch live spending summary. Call before answering any '
-          'question about totals or budgets.',
+          'Returns live spending data. Call before answering '
+          'any question about totals, budgets, or categories.',
       'input_schema': {
         'type': 'object',
         'properties': {},
@@ -281,7 +345,7 @@ class _AIChatScreenState extends State<AIChatScreen> {
     },
   ];
  
-  // --- Financial context string ---------------------------------------------
+  // --- Financial context ---------------------------------------------------
   String _buildFinancialContext() {
     try {
       final catBox = Hive.box<CategoryModel>('categories');
@@ -297,48 +361,104 @@ class _AIChatScreenState extends State<AIChatScreen> {
           : catBox.values
               .map((c) =>
                   '  - "${c.title}" ${c.emoji}: '
-                  'RS.${c.totalSpent.toStringAsFixed(0)} spent '
-                  'of RS.${c.budget.toStringAsFixed(0)} budget')
+                  'RS.${c.totalSpent.toStringAsFixed(0)} of '
+                  'RS.${c.budget.toStringAsFixed(0)}')
               .join('\n');
  
       final recentTxs = txBox.values.toList()
         ..sort((a, b) => b.date.compareTo(a.date));
       final txLines = recentTxs.isEmpty
-          ? '  (no transactions yet)'
+          ? '  (none yet)'
           : recentTxs
               .take(5)
               .map((tx) =>
                   '  - ${tx.category}: RS.${tx.amount.toStringAsFixed(0)}'
-                  ' -- "${tx.note}"')
+                  ' "${tx.note}"')
               .join('\n');
  
-      return '''
-=== USER FINANCIAL DATA ===
-Total budget : RS.${totalBudget.toStringAsFixed(0)}
-Total spent  : RS.${totalSpent.toStringAsFixed(0)}
-Remaining    : RS.${(totalBudget - totalSpent).toStringAsFixed(0)}
- 
-Categories:
-$catLines
- 
-Recent transactions (last 5):
-$txLines
-===========================''';
+      return '=== FINLY DATA ===\n'
+          'Budget: RS.${totalBudget.toStringAsFixed(0)}  '
+          'Spent: RS.${totalSpent.toStringAsFixed(0)}  '
+          'Left: RS.${(totalBudget - totalSpent).toStringAsFixed(0)}\n'
+          'Categories:\n$catLines\n'
+          'Recent:\n$txLines\n'
+          '=================';
     } catch (_) {
-      return '=== No financial data yet ===';
+      return '=== No data yet ===';
     }
   }
  
-  // --- Execute tool locally -------------------------------------------------
+  // =========================================================================
+  // CORE: save a transaction
+  // =========================================================================
+  Future<_SaveResult> _saveManualEntry({
+    required CategoryModel cat,
+    required double amount,
+    required String note,
+  }) async {
+    await Hive.box<TransactionModel>('transactions').add(
+      TransactionModel(
+        amount:   amount,
+        category: cat.title,
+        note:     note.trim().isEmpty ? cat.title : note.trim(),
+        date:     DateTime.now(),
+        isManual: true,
+      ),
+    );
+    cat.totalSpent += amount;
+    await cat.save();
+ 
+    final pct = cat.budget > 0 ? cat.totalSpent / cat.budget : 0.0;
+    String? warning;
+    if (cat.budget > 0) {
+      if (pct >= 1.0) {
+        warning = '⚠️ ${cat.title} is now over budget!';
+      } else if (pct >= 0.80) {
+        warning = '${cat.title} is at ${(pct * 100).round()}% of budget.';
+      }
+    }
+ 
+    return _SaveResult(cat: cat, amount: amount, warning: warning);
+  }
+ 
+  // --- Execute tool ---------------------------------------------------------
   Future<_ToolResult> _executeTool(
       String name, Map<String, dynamic> input) async {
     if (name == 'add_expense') {
-      return _doAddExpense(
-        rawCategory: input['category'] as String? ?? '',
-        amount:      (input['amount'] as num?)?.toDouble() ?? 0,
-        note:        input['note']    as String? ?? '',
+      final rawCat = input['category'] as String? ?? '';
+      final amount = (input['amount'] as num?)?.toDouble() ?? 0;
+      final note   = input['note'] as String? ?? '';
+ 
+      if (amount <= 0) {
+        return _ToolResult(success: false,
+            apiText: 'ERROR: amount must be positive.');
+      }
+      final catBox = Hive.box<CategoryModel>('categories');
+      if (catBox.isEmpty) {
+        return _ToolResult(success: false,
+            apiText: 'ERROR: no categories exist.');
+      }
+      final cat = _LocalParser.matchCategory(rawCat, catBox.values);
+      if (cat == null) {
+        final names = catBox.values.map((c) => '"${c.title}"').join(', ');
+        return _ToolResult(success: false,
+            apiText: 'ERROR: no match for "$rawCat". Available: $names');
+      }
+ 
+      final res = await _saveManualEntry(
+          cat: cat, amount: amount, note: note.isEmpty ? cat.title : note);
+ 
+      return _ToolResult(
+        success:    true,
+        apiText:    'SAVED RS.${amount.toStringAsFixed(0)} to "${cat.title}". '
+            'Total: RS.${cat.totalSpent.toStringAsFixed(0)}/'
+            'RS.${cat.budget.toStringAsFixed(0)}.',
+        actionChip: '✅ RS.${amount.toStringAsFixed(0)} '
+            '→ ${cat.emoji} ${cat.title}',
+        warning:    res.warning,
       );
     }
+ 
     if (name == 'create_category') {
       return _doCreateCategory(
         title:    input['title']     as String? ?? '',
@@ -347,61 +467,12 @@ $txLines
         colorHex: input['color_hex'] as String? ?? '',
       );
     }
+ 
     if (name == 'get_spending_summary') {
-      return _ToolResult(
-          success: true, apiText: _buildFinancialContext());
+      return _ToolResult(success: true, apiText: _buildFinancialContext());
     }
-    return _ToolResult(
-        success: false, apiText: 'Unknown tool "$name".');
-  }
  
-  Future<_ToolResult> _doAddExpense({
-    required String rawCategory,
-    required double amount,
-    required String note,
-  }) async {
-    if (amount <= 0) {
-      return _ToolResult(
-          success: false,
-          apiText: 'ERROR: Amount must be positive.');
-    }
-    final catBox = Hive.box<CategoryModel>('categories');
-    if (catBox.isEmpty) {
-      return _ToolResult(
-          success: false,
-          apiText: 'ERROR: No categories exist yet.');
-    }
-    final matched =
-        _LocalParser.matchCategory(rawCategory, catBox.values);
-    if (matched == null) {
-      final available =
-          catBox.values.map((c) => '"${c.title}"').join(', ');
-      return _ToolResult(
-          success: false,
-          apiText:
-              'ERROR: No category matching "$rawCategory". '
-              'Available: $available');
-    }
-    final txBox = Hive.box<TransactionModel>('transactions');
-    await txBox.add(TransactionModel(
-      amount:   amount,
-      category: matched.title,
-      note:     note.isEmpty ? matched.title : note,
-      date:     DateTime.now(),
-      isManual: true,
-    ));
-    matched.totalSpent += amount;
-    await matched.save();
- 
-    return _ToolResult(
-      success:    true,
-      apiText:    'SUCCESS: Logged RS.${amount.toStringAsFixed(0)} to '
-          '"${matched.title}". '
-          'Now at RS.${matched.totalSpent.toStringAsFixed(0)} '
-          'of RS.${matched.budget.toStringAsFixed(0)}.',
-      actionChip: '\u{2705}  RS.${amount.toStringAsFixed(0)} '
-          '-> ${matched.emoji} ${matched.title}',
-    );
+    return _ToolResult(success: false, apiText: 'Unknown tool "$name".');
   }
  
   Future<_ToolResult> _doCreateCategory({
@@ -411,47 +482,41 @@ $txLines
     required String colorHex,
   }) async {
     if (title.isEmpty) {
-      return _ToolResult(
-          success: false, apiText: 'ERROR: Title cannot be empty.');
+      return _ToolResult(success: false,
+          apiText: 'ERROR: title cannot be empty.');
     }
     final catBox = Hive.box<CategoryModel>('categories');
-    final exists = catBox.values.any(
-        (c) => c.title.toLowerCase() == title.toLowerCase());
-    if (exists) {
-      return _ToolResult(
-          success: false,
-          apiText: 'ERROR: Category "$title" already exists.');
+    if (catBox.values.any(
+        (c) => c.title.toLowerCase() == title.toLowerCase())) {
+      return _ToolResult(success: false,
+          apiText: 'ERROR: "$title" already exists.');
     }
  
     int colorInt;
     try {
       final hex = colorHex.replaceAll('#', '').replaceAll('0x', '');
-      colorInt =
-          int.parse('FF${hex.padLeft(6, '0')}', radix: 16);
+      colorInt  = int.parse('FF${hex.padLeft(6, '0')}', radix: 16);
     } catch (_) {
       colorInt = _presetColors[catBox.length % _presetColors.length];
     }
  
-    final safeEmoji = emoji.isNotEmpty ? emoji : '\u{1F4B0}';
- 
+    final safeEmoji = emoji.isNotEmpty ? emoji : '💰';
     await catBox.add(CategoryModel(
-      title:      title,
-      emoji:      safeEmoji,
-      budget:     budget,
-      color:      colorInt,
-      totalSpent: 0,
+      title: title, emoji: safeEmoji,
+      budget: budget, color: colorInt, totalSpent: 0,
     ));
  
     return _ToolResult(
       success:    true,
-      apiText:    'SUCCESS: Created "$title" $safeEmoji with '
-          'RS.${budget.toStringAsFixed(0)}/mo budget.',
-      actionChip: '\u{1F195}  $safeEmoji $title '
-          '-- RS.${budget.toStringAsFixed(0)}/mo',
+      apiText:    'CREATED "$title" $safeEmoji RS.${budget.toStringAsFixed(0)}/mo.',
+      actionChip: '🆕 $safeEmoji $title '
+          '(RS.${budget.toStringAsFixed(0)}/mo)',
     );
   }
  
-  // --- Send message entry point ---------------------------------------------
+  // =========================================================================
+  // SEND MESSAGE
+  // =========================================================================
   Future<void> _sendMessage() async {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty || _loading) return;
@@ -464,6 +529,13 @@ $txLines
     _scrollToBottom();
  
     try {
+      if (_pendingAmount != null) {
+        final resolved = await _resolvePendingCategory(text);
+        if (resolved) return;
+        _pendingAmount = null;
+        _pendingNote   = null;
+      }
+ 
       final handled = await _tryLocalParse(text);
       if (!handled) {
         _apiHistory.add({'role': 'user', 'content': text});
@@ -483,9 +555,26 @@ $txLines
     }
   }
  
-  // --- Local parse handler --------------------------------------------------
+  Future<bool> _resolvePendingCategory(String reply) async {
+    final catBox = Hive.box<CategoryModel>('categories');
+    final cat    = _LocalParser.matchCategory(reply, catBox.values);
+    if (cat == null) return false;
+ 
+    final amount = _pendingAmount!;
+    final note   = _pendingNote ?? reply;
+    _pendingAmount = null;
+    _pendingNote   = null;
+ 
+    final res = await _saveManualEntry(cat: cat, amount: amount, note: note);
+    _showSaveResult(res);
+    return true;
+  }
+ 
+  // =========================================================================
+  // LOCAL PARSE
+  // =========================================================================
   Future<bool> _tryLocalParse(String text) async {
-    // 1. Create category
+    // 1. Create category command (local, instant)
     final parsedCat = _LocalParser.tryCategory(text);
     if (parsedCat != null) {
       final result = await _doCreateCategory(
@@ -494,66 +583,77 @@ $txLines
         emoji:    parsedCat.emoji,
         colorHex: '',
       );
-      _showLocalResult(result,
-          fallback: result.success
-              ? 'Created "${parsedCat.title}" with '
-                  'RS.${parsedCat.budget.toStringAsFixed(0)} budget! \u{1F389}'
-              : result.apiText.replaceFirst('ERROR: ', ''));
+      if (result.actionChip != null) {
+        setState(() => _messages.add(_ChatMsg(
+          text: result.actionChip!, isAI: true, isAction: true)));
+      }
+      setState(() => _messages.add(_ChatMsg(
+        text: result.success
+            ? '${parsedCat.emoji.isNotEmpty ? parsedCat.emoji : "✨"} "${parsedCat.title}" category created with '
+              'RS.${parsedCat.budget.toStringAsFixed(0)} monthly budget! '
+              'You can find it on your home screen.'
+            : result.apiText.replaceFirst('ERROR: ', ''),
+        isAI: true,
+      )));
       return true;
     }
  
-    // 2. Expense log
+    // 2. Expense entry
     final parsedExp = _LocalParser.tryExpense(text);
     if (parsedExp != null) {
       final catBox = Hive.box<CategoryModel>('categories');
+ 
       if (catBox.isEmpty) {
         setState(() => _messages.add(_ChatMsg(
-          text: 'You don\'t have any categories yet! '
-              'Try: "create Food category 5000" \u{1F355}',
+          text: 'No categories yet! Try: "make a category called Food" 🍕',
           isAI: true,
         )));
         return true;
       }
-      final matched =
-          _LocalParser.matchCategory(parsedExp.hint, catBox.values);
-      if (matched == null) {
-        final catNames =
-            catBox.values.map((c) => '${c.emoji} ${c.title}').join(', ');
+ 
+      final cat = _LocalParser.matchCategory(parsedExp.hint, catBox.values);
+ 
+      if (cat == null) {
+        _pendingAmount = parsedExp.amount;
+        _pendingNote   = parsedExp.noteOverride ?? parsedExp.hint;
+        final names    = catBox.values
+            .map((c) => '${c.emoji} ${c.title}')
+            .join('  |  ');
         setState(() => _messages.add(_ChatMsg(
-          text: 'Which category should I log '
-              'RS.${parsedExp.amount.toStringAsFixed(0)} to?\n'
-              'Your categories: $catNames',
+          text: 'Which category should I add '
+              'RS.${parsedExp.amount.toStringAsFixed(0)} to?\n$names',
           isAI: true,
         )));
         return true;
       }
-      final result = await _doAddExpense(
-        rawCategory: matched.title,
-        amount:      parsedExp.amount,
-        note:        parsedExp.hint,
-      );
-      _showLocalResult(result,
-          fallback: result.success
-              ? 'RS.${parsedExp.amount.toStringAsFixed(0)} logged '
-                  'to ${matched.title}! \u{1F4B8}'
-              : result.apiText.replaceFirst('ERROR: ', ''));
+ 
+      final note = parsedExp.noteOverride ?? parsedExp.hint;
+      final res  = await _saveManualEntry(cat: cat, amount: parsedExp.amount, note: note);
+      _showSaveResult(res);
       return true;
     }
  
     return false;
   }
  
-  void _showLocalResult(_ToolResult result,
-      {required String fallback}) {
-    if (result.actionChip != null) {
-      setState(() => _messages.add(_ChatMsg(
-        text:     result.actionChip!,
-        isAI:     true,
-        isAction: true,
-      )));
+  void _showSaveResult(_SaveResult res) {
+    setState(() => _messages.add(_ChatMsg(
+      text:     '✅ RS.${res.amount.toStringAsFixed(0)} '
+                '→ ${res.cat.emoji} ${res.cat.title}',
+      isAI:     true,
+      isAction: true,
+    )));
+    final left = res.cat.budget - res.cat.totalSpent;
+    setState(() => _messages.add(_ChatMsg(
+      text: 'Saved! ${res.cat.title} now at '
+          'RS.${res.cat.totalSpent.toStringAsFixed(0)} / '
+          'RS.${res.cat.budget.toStringAsFixed(0)}. '
+          '${left >= 0 ? "RS.${left.toStringAsFixed(0)} left." : "Over budget!"}',
+      isAI: true,
+    )));
+    if (res.warning != null) {
+      setState(() => _messages.add(_ChatMsg(text: res.warning!, isAI: true)));
     }
-    setState(
-        () => _messages.add(_ChatMsg(text: fallback, isAI: true)));
   }
  
   // --- Claude agentic loop --------------------------------------------------
@@ -585,29 +685,23 @@ $txLines
         return;
       }
  
-      final body       =
-          jsonDecode(response.body) as Map<String, dynamic>;
-      final stopReason =
-          body['stop_reason'] as String? ?? 'end_turn';
-      final content    =
-          (body['content'] as List<dynamic>)
-              .cast<Map<String, dynamic>>();
+      final body       = jsonDecode(response.body) as Map<String, dynamic>;
+      final stopReason = body['stop_reason'] as String? ?? 'end_turn';
+      final content    = (body['content'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
  
       _apiHistory.add({'role': 'assistant', 'content': content});
  
-      final toolUses =
-          content.where((b) => b['type'] == 'tool_use').toList();
+      final toolUses = content.where((b) => b['type'] == 'tool_use').toList();
  
       if (toolUses.isEmpty) {
         final textBlock = content.firstWhere(
           (b) => b['type'] == 'text',
           orElse: () => <String, dynamic>{},
         );
-        final reply =
-            (textBlock['text'] as String?)?.trim() ?? '';
+        final reply = (textBlock['text'] as String?)?.trim() ?? '';
         if (reply.isNotEmpty) {
-          setState(() =>
-              _messages.add(_ChatMsg(text: reply, isAI: true)));
+          setState(() => _messages.add(_ChatMsg(text: reply, isAI: true)));
         }
         return;
       }
@@ -616,18 +710,18 @@ $txLines
       for (final block in toolUses) {
         final toolName  = block['name']  as String;
         final toolId    = block['id']    as String;
-        final toolInput =
-            (block['input'] as Map<String, dynamic>?) ?? {};
+        final toolInput = (block['input'] as Map<String, dynamic>?) ?? {};
  
         final result = await _executeTool(toolName, toolInput);
  
         if (result.success && result.actionChip != null) {
           setState(() => _messages.add(_ChatMsg(
-            text:     result.actionChip!,
-            isAI:     true,
-            isAction: true,
-          )));
+            text: result.actionChip!, isAI: true, isAction: true)));
           _scrollToBottom();
+        }
+        if (result.warning != null) {
+          setState(() => _messages.add(_ChatMsg(
+            text: result.warning!, isAI: true)));
         }
  
         toolResults.add({
@@ -642,18 +736,16 @@ $txLines
     }
   }
  
-  String _systemPrompt() => '''
-You are Finly AI -- a fast, friendly personal finance assistant.
- 
-RULES:
-1. User says they spent/bought/paid -> call add_expense IMMEDIATELY. No confirmation.
-2. User asks to create/add/make a category -> call create_category IMMEDIATELY.
-3. User asks about totals or budget -> call get_spending_summary first, then answer.
-4. After a successful tool call -> confirm in 1 short sentence with one emoji.
-5. Keep replies short and conversational. Use RS. for currency (rupees).
-6. Never say you cannot take actions.
- 
-${_buildFinancialContext()}''';
+  String _systemPrompt() =>
+      'You are Finly AI, a personal finance assistant for Indian users.\n'
+      'RULES:\n'
+      '1. User mentions spending/expense -> call add_expense immediately. No confirmation.\n'
+      '2. User asks to create/make/add a new category -> call create_category immediately. '
+      '   Pick a fitting emoji and a nice color_hex automatically.\n'
+      '3. Questions about totals/budget -> call get_spending_summary first.\n'
+      '4. After tool call -> confirm in 1 sentence. Use RS. for rupees. Max 1 emoji.\n'
+      '5. Keep replies short and conversational.\n\n'
+      '${_buildFinancialContext()}';
  
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -667,7 +759,9 @@ ${_buildFinancialContext()}''';
     });
   }
  
-  // --- Build ----------------------------------------------------------------
+  // =========================================================================
+  // BUILD
+  // =========================================================================
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -688,7 +782,7 @@ ${_buildFinancialContext()}''';
               shape: BoxShape.circle,
             ),
             child: const Center(
-                child: Text('\u{1F916}',
+                child: Text('🤖',
                     style: TextStyle(fontSize: 16))),
           ),
           const SizedBox(width: 10),
@@ -697,8 +791,7 @@ ${_buildFinancialContext()}''';
             children: [
               Text('Finly AI',
                   style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 15)),
+                      fontWeight: FontWeight.w800, fontSize: 15)),
               Text('Your money assistant',
                   style: TextStyle(
                       color: Colors.white70, fontSize: 11)),
@@ -712,8 +805,8 @@ ${_buildFinancialContext()}''';
               context: context,
               backgroundColor: _surface,
               shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.vertical(
-                    top: Radius.circular(24)),
+                borderRadius:
+                    BorderRadius.vertical(top: Radius.circular(24)),
               ),
               builder: (_) => const _CapabilitiesSheet(),
             ),
@@ -725,8 +818,7 @@ ${_buildFinancialContext()}''';
           child: ListView.builder(
             controller: _scrollCtrl,
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            itemCount:
-                _messages.length + (_loading ? 1 : 0),
+            itemCount: _messages.length + (_loading ? 1 : 0),
             itemBuilder: (_, i) {
               if (_loading && i == _messages.length) {
                 return const _TypingBubble();
@@ -736,14 +828,12 @@ ${_buildFinancialContext()}''';
           ),
         ),
  
-        // Suggested prompts on fresh chat
         if (_messages.length == 1)
           _SuggestedPrompts(onTap: (q) {
             _msgCtrl.text = q;
             _sendMessage();
           }),
  
-        // Input bar
         Container(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
           decoration: BoxDecoration(
@@ -761,15 +851,14 @@ ${_buildFinancialContext()}''';
             Expanded(
               child: TextField(
                 controller: _msgCtrl,
-                style: const TextStyle(
-                    fontSize: 14, color: _textPri),
+                style: const TextStyle(fontSize: 14, color: _textPri),
                 onSubmitted: (_) => _sendMessage(),
                 maxLines: null,
                 textInputAction: TextInputAction.send,
                 decoration: InputDecoration(
-                  hintText: 'e.g. "chai 20" or "create Gym 2000"',
-                  hintStyle: const TextStyle(
-                      color: _textSec, fontSize: 13),
+                  hintText: 'e.g. "make a category called Date" or "add 200 to Food"...',
+                  hintStyle:
+                      const TextStyle(color: _textSec, fontSize: 13),
                   filled: true,
                   fillColor: _bg,
                   contentPadding: const EdgeInsets.symmetric(
@@ -791,10 +880,7 @@ ${_buildFinancialContext()}''';
                   shape: BoxShape.circle,
                   gradient: LinearGradient(
                     colors: _loading
-                        ? [
-                            Colors.grey.shade400,
-                            Colors.grey.shade400
-                          ]
+                        ? [Colors.grey.shade400, Colors.grey.shade400]
                         : [_aiPurple, _aiPurple2],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
@@ -805,8 +891,7 @@ ${_buildFinancialContext()}''';
                         child: SizedBox(
                           width: 18, height: 18,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white),
+                              strokeWidth: 2, color: Colors.white),
                         ),
                       )
                     : const Icon(Icons.arrow_forward,
@@ -821,17 +906,30 @@ ${_buildFinancialContext()}''';
 }
  
 // =============================================================================
-// TOOL RESULT
+// DATA CLASSES
 // =============================================================================
 class _ToolResult {
   final bool    success;
   final String  apiText;
   final String? actionChip;
+  final String? warning;
  
   const _ToolResult({
     required this.success,
     required this.apiText,
     this.actionChip,
+    this.warning,
+  });
+}
+ 
+class _SaveResult {
+  final CategoryModel cat;
+  final double        amount;
+  final String?       warning;
+  const _SaveResult({
+    required this.cat,
+    required this.amount,
+    this.warning,
   });
 }
  
@@ -844,27 +942,14 @@ class _CapabilitiesSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const items = [
-      (
-        '\u{1F4B8}',
-        'Log an expense (instant)',
-        'chai 20  -  spent 500 on travel\n'
-            '150 food  -  paid 300 for lunch'
-      ),
-      (
-        '\u{1F195}',
-        'Create a category (instant)',
-        'create Gym 2000\nnew category Travel 8000'
-      ),
-      (
-        '\u{1F4CA}',
-        'Check your spending (AI)',
-        'How much have I spent?\nWhich category is over budget?'
-      ),
-      (
-        '\u{1F4A1}',
-        'Finance tips (AI)',
-        'How can I save more?\nWhat is the 50/30/20 rule?'
-      ),
+      ('💸', 'Log an expense (instant)',
+          'add 200 to Food\nspent 500 on travel\nchai 30\n150 for lunch'),
+      ('🆕', 'Create a category (instant)',
+          'make a category called Date\ncreate Gym with 2000 budget\nnew category Travel'),
+      ('📊', 'Check your spending (AI)',
+          'How much have I spent?\nWhich category is over budget?'),
+      ('💡', 'Finance tips (AI)',
+          'How can I save more?\nWhat is the 50/30/20 rule?'),
     ];
  
     return Padding(
@@ -892,38 +977,32 @@ class _CapabilitiesSheet extends StatelessWidget {
           ...items.map((item) => Padding(
                 padding: const EdgeInsets.only(bottom: 14),
                 child: Row(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Container(
                       width: 40, height: 40,
                       decoration: BoxDecoration(
                         color: _aiPurple.withOpacity(0.1),
-                        borderRadius:
-                            BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: Center(
                           child: Text(item.$1,
-                              style: const TextStyle(
-                                  fontSize: 18))),
+                              style: const TextStyle(fontSize: 18))),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
-                        crossAxisAlignment:
-                            CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(item.$2,
                               style: const TextStyle(
-                                  fontWeight:
-                                      FontWeight.w700,
+                                  fontWeight: FontWeight.w700,
                                   fontSize: 13,
                                   color: _textPri)),
                           const SizedBox(height: 2),
                           Text(item.$3,
                               style: const TextStyle(
-                                  fontSize: 11.5,
-                                  color: _textSec)),
+                                  fontSize: 11.5, color: _textSec)),
                         ],
                       ),
                     ),
@@ -944,11 +1023,11 @@ class _SuggestedPrompts extends StatelessWidget {
   const _SuggestedPrompts({required this.onTap});
  
   static const _prompts = [
-    'chai 20',
-    'spent 500 on food',
-    'create Travel 8000',
+    'make a category called Date',
+    'add 200 to Food',
+    'spent 500 on travel',
+    'chai 30',
     'How much have I spent?',
-    'Which category is over budget?',
   ];
  
   @override
@@ -959,8 +1038,7 @@ class _SuggestedPrompts extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 14),
         itemCount: _prompts.length,
-        separatorBuilder: (_, __) =>
-            const SizedBox(width: 8),
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (_, i) => GestureDetector(
           onTap: () => onTap(_prompts[i]),
           child: Container(
@@ -971,8 +1049,7 @@ class _SuggestedPrompts extends StatelessWidget {
               color: _surface,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                  color: _aiPurple.withOpacity(0.35),
-                  width: 1.2),
+                  color: _aiPurple.withOpacity(0.35), width: 1.2),
             ),
             child: Text(_prompts[i],
                 style: const TextStyle(
@@ -1014,8 +1091,7 @@ class _BubbleWidget extends StatelessWidget {
       return Align(
         alignment: Alignment.center,
         child: Container(
-          margin:
-              const EdgeInsets.symmetric(vertical: 5),
+          margin: const EdgeInsets.symmetric(vertical: 5),
           padding: const EdgeInsets.symmetric(
               horizontal: 16, vertical: 7),
           decoration: BoxDecoration(
@@ -1034,16 +1110,14 @@ class _BubbleWidget extends StatelessWidget {
     }
  
     return Align(
-      alignment: msg.isAI
-          ? Alignment.centerLeft
-          : Alignment.centerRight,
+      alignment:
+          msg.isAI ? Alignment.centerLeft : Alignment.centerRight,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 5),
         padding: const EdgeInsets.symmetric(
             horizontal: 14, vertical: 10),
         constraints: BoxConstraints(
-            maxWidth:
-                MediaQuery.of(context).size.width * 0.78),
+            maxWidth: MediaQuery.of(context).size.width * 0.78),
         decoration: BoxDecoration(
           color: msg.isAI
               ? _aiPurple.withOpacity(0.08)
@@ -1056,8 +1130,7 @@ class _BubbleWidget extends StatelessWidget {
           ),
           border: msg.isAI
               ? Border.all(
-                  color: _aiPurple.withOpacity(0.18),
-                  width: 1)
+                  color: _aiPurple.withOpacity(0.18), width: 1)
               : null,
         ),
         child: Text(msg.text,
@@ -1109,31 +1182,24 @@ class _TypingBubbleState extends State<_TypingBubble>
             bottomRight: Radius.circular(18),
             bottomLeft:  Radius.circular(4),
           ),
-          border:
-              Border.all(color: _aiPurple.withOpacity(0.18)),
+          border: Border.all(color: _aiPurple.withOpacity(0.18)),
         ),
         child: AnimatedBuilder(
           animation: _ctrl,
           builder: (_, __) => Row(
             mainAxisSize: MainAxisSize.min,
-            children: List.generate(
-                3,
-                (i) => Container(
-                      margin: const EdgeInsets.symmetric(
-                          horizontal: 2),
-                      width: 7, height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _aiPurple.withOpacity(0.3 +
-                            0.7 *
-                                ((_ctrl.value + i * 0.33) %
-                                    1.0)),
-                      ),
-                    )),
+            children: List.generate(3, (i) => Container(
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              width: 7, height: 7,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _aiPurple.withOpacity(
+                    0.3 + 0.7 * ((_ctrl.value + i * 0.33) % 1.0)),
+              ),
+            )),
           ),
         ),
       ),
     );
   }
 }
- 

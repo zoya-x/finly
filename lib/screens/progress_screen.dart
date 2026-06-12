@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:finly/models/category_model.dart';
 import 'package:finly/screens/spending_analytics_screen.dart';
+import 'package:finly/widgets/ring_painter.dart';
 import 'package:finly/screens/over_all_analytic.dart';
  
 // ─── Palette (matches HomeScreen exactly) ────────────────────────────────────
@@ -117,7 +118,10 @@ class ProgressScreen extends StatelessWidget {
                   const SizedBox(height: 14),
  
                   // ── ANALYTICS BANNER ─────────────────────────────────────
-                  _AnalyticsBanner(context: context),
+                  // Fix #9: _AnalyticsBanner no longer takes a BuildContext
+                  // constructor param. It reads context from its own build()
+                  // method, which is always fresh and correctly scoped.
+                  const _AnalyticsBanner(),
  
                   const SizedBox(height: 22),
  
@@ -149,7 +153,7 @@ class ProgressScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   if (cats.isEmpty)
-                    _EmptyCategories()
+                    const _EmptyCategories()
                   else
                     ...sorted.map((cat) => _CategoryRow(
                           cat: cat,
@@ -220,7 +224,7 @@ class _Header extends StatelessWidget {
           SizedBox(
             width: 80, height: 80,
             child: CustomPaint(
-              painter: _RingPainter(
+              painter: RingPainter(
                 progress: overallPct,
                 color: Colors.white,
                 trackColor: Colors.white.withOpacity(0.25),
@@ -300,42 +304,6 @@ class _InfoRow extends StatelessWidget {
 }
  
 // ── Donut ring painter ────────────────────────────────────────────────────────
-class _RingPainter extends CustomPainter {
-  final double progress;
-  final Color color, trackColor;
-  _RingPainter({required this.progress, required this.color, required this.trackColor});
- 
-  @override
-  void paint(Canvas canvas, Size size) {
-    const stroke = 8.0;
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = (min(size.width, size.height) - stroke) / 2;
- 
-    final track = Paint()
-      ..color = trackColor
-      ..strokeWidth = stroke
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
- 
-    final fill = Paint()
-      ..color = color
-      ..strokeWidth = stroke
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
- 
-    canvas.drawCircle(center, radius, track);
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      -pi / 2,
-      2 * pi * progress.clamp(0.0, 1.0),
-      false,
-      fill,
-    );
-  }
- 
-  @override
-  bool shouldRepaint(_RingPainter old) => old.progress != progress;
-}
  
 // =============================================================================
 // BURN RATE CARD — "You're on track / overspending"
@@ -394,7 +362,7 @@ class _BurnRateCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Text("Burn Rate  ", style: const TextStyle(
+                  const Text("Burn Rate  ", style: TextStyle(
                       color: _textPri, fontWeight: FontWeight.w800, fontSize: 14)),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -412,11 +380,11 @@ class _BurnRateCard extends StatelessWidget {
               Text(msg, style: const TextStyle(color: _textSec, fontSize: 12)),
               const SizedBox(height: 6),
               Row(children: [
-                Text("Projected: ", style: const TextStyle(
+                const Text("Projected: ", style: TextStyle(
                     color: _textSec, fontSize: 12)),
                 Text(fmt(projected), style: TextStyle(
                     color: color, fontWeight: FontWeight.w800, fontSize: 13)),
-                Text("  /  Budget: ", style: const TextStyle(
+                const Text("  /  Budget: ", style: TextStyle(
                     color: _textSec, fontSize: 12)),
                 Text(fmt(totalBudget), style: const TextStyle(
                     color: _textPri, fontWeight: FontWeight.w700, fontSize: 13)),
@@ -430,17 +398,19 @@ class _BurnRateCard extends StatelessWidget {
 }
  
 // =============================================================================
-// ANALYTICS BANNER (coloured, not plain white)
+// ANALYTICS BANNER
+// Fix #9: removed `final BuildContext context` constructor field.
+// The widget now uses BuildContext from its own build() method, which is always
+// fresh and correctly scoped — no risk of stale context bugs.
 // =============================================================================
 class _AnalyticsBanner extends StatelessWidget {
-  final BuildContext context;
-  const _AnalyticsBanner({required this.context});
+  const _AnalyticsBanner();
  
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: () => Navigator.push(context,
-          MaterialPageRoute(builder: (_) => OverallAnalyticsScreen())),
+          MaterialPageRoute(builder: (_) => const OverallAnalyticsScreen())),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
         decoration: BoxDecoration(
@@ -527,7 +497,6 @@ class _SectionHeader extends StatelessWidget {
  
 // =============================================================================
 // CATEGORY ROW — the workhorse widget
-// Shows: emoji + name, animated goal bar, spent/budget, projected end-of-month
 // =============================================================================
 class _CategoryRow extends StatelessWidget {
   final CategoryModel cat;
@@ -833,6 +802,8 @@ class _HealthyShoutout extends StatelessWidget {
 // EMPTY STATE
 // =============================================================================
 class _EmptyCategories extends StatelessWidget {
+  const _EmptyCategories();
+ 
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -862,4 +833,3 @@ class _EmptyCategories extends StatelessWidget {
     );
   }
 }
- 
